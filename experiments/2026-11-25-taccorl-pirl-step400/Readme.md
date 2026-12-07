@@ -7,6 +7,10 @@
 
 ## 训练合同
 
+下表保留 0.11.1 镜像已审核的历史合同，其中旧 SFT 基模已停用。
+新版 SFT 下载见下文；当前启动脚本和镜像中的旧路径、哈希检查尚未切换到新版，
+不能直接将新版下载结果视为本 PiRL 实验已验证的初始化。
+
 | 参数 | 值 |
 | --- | --- |
 | 基模 | `results/2026-11-24-task927-firm-taccorl-sft-30k/step_30000`，合并 EMA |
@@ -52,25 +56,73 @@ stage2 力奖励系数 10，min/max effort 分别为维他奶 2/36 N、可乐 4/
 
 ## 训练前下载 SFT 基模
 
-**启动训练前，必须先将 30k 合并 EMA 模型完整下载到宿主机。** 当前先使用已核验的
-[xiangxin0923 模型仓库](https://huggingface.co/xiangxin0923/VTLA-RL-sft-taccorl-task927-firm-30k)，
-本实验使用其中的
-[step_30000](https://huggingface.co/xiangxin0923/VTLA-RL-sft-taccorl-task927-firm-30k/tree/177418976dfea4095cf899387ca3cafcc84e2f01/step_30000)。
-仓库还提供 10k、20k 导出；本次 PiRL 初始化使用 30k。
+> 2026-12-01：已在 DOIT 从基模重新完成 30k SFT，训练保留 CUDA allocator 缓存。
+> 10k/20k/30k 合并 EMA 已交付本机并替换公开仓库，全部文件通过哈希校验。
+> 新 30k 首次无副词评测为 56/300（18.7%）；使用训练原句 `Firmly` 重测为 242/300（80.7%）。
+> PiRL 启动脚本的旧路径、哈希检查仍需更新并重新验证；未运行 PiRL。
+
+**使用新版前，必须将 30k 合并 EMA 模型完整下载到宿主机。** 新版模型仓库：
+[Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k](https://huggingface.co/Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k)，
+下载 [step_30000](https://huggingface.co/Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k/tree/effd529a1ed484acadb071421e2b254051c1e684/step_30000)。
+仓库同时保留 10k、20k 合并 EMA；模型和配套 norm 必须一起下载。
 
 安装 Hugging Face CLI 后，从 VTLA-RL 仓库根目录执行：
 
 ```bash
-hf download xiangxin0923/VTLA-RL-sft-taccorl-task927-firm-30k \
-  --revision 177418976dfea4095cf899387ca3cafcc84e2f01 \
+HF_ENDPOINT=https://hf-mirror.com hf download Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k \
+  --revision effd529a1ed484acadb071421e2b254051c1e684 \
   --include 'step_30000/*' \
-  --local-dir results/2026-11-24-task927-firm-taccorl-sft-30k
+  --local-dir results/2026-11-30-task927-firm-taccorl-sft-30k-doit-prealloc
 ```
 
 下载目录需包含 `step_30000/model.safetensors`、`step_30000/config.json`，以及
 `step_30000/assets/pi05_horizon50_taccorl_task927_replay/norm_stats.json`。
-模型和 norm 的 SHA256 见上方参数表；启动脚本会核验这两个文件。
+新版 30k 模型 SHA256：`c2b4128a2b90a705db8e52015fa42ce284e699f9826ad7de972bee3678a750b3`。
+新版 norm SHA256：`64ca39bf8938a5d57ce3aa682654a0a2a22a00a7ebcd6c7af39ee86c1595bd3c`。
+它们与上方历史合同中的旧模型不同；当前启动脚本的旧哈希检查会拒绝新版。
 模型下载不包含 SFT 示范数据，目标机器仍需准备下文指定的真机数据视图。
+
+首次无副词 Task6 async 评测结果：**56/300（18.7%）**。每条件 50 回合，
+两回合 smoke 不计入正式统计。可乐三个条件均未成功；抽查失败视频可见未完成抓取
+和抓持后滑落，具体原因尚未定位。
+
+训练数据复核确认：实机和仿真两份数据的提示词都带 `Firmly`，首次标准评测不带副词。
+SFT 使用全部三类示范（含饼干），按实机／仿真 1:1 混合，保留各自 5／20 Hz 帧率；
+两域的接触阶段夹爪开度分布也有明显差异。原始及转换文件哈希、动作／力时间对齐和
+联合归一化重算均通过。下文补充提示词重测，帧率和开度差异尚未单独验证因果，详见
+[训练记录中的数据复核](../../Record/experiments/20261130-133100-task927-firm-sft_taccorl-doit_prealloc_4gpu_30k.md#post-evaluation-audit-of-the-actual-sft-data)。
+
+| model(lora) | env | target_object | successes/episodes | success rate | AG | MG | AA | MA |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| 30k EMA merged | Task6 100 g | vitasoy | 30/50 | 60.0% | 30.0516 | 36.9505 | 0.6615 | 3.0080 |
+| 30k EMA merged | Task6 300 g | vitasoy | 17/50 | 34.0% | 30.1228 | 37.1883 | 0.7466 | 3.8161 |
+| 30k EMA merged | Task6 600 g | vitasoy | 9/50 | 18.0% | 30.3751 | 36.4737 | 1.7321 | 4.7380 |
+| 30k EMA merged | Task6 200 g | coca_cola | 0/50 | 0.0% | N/A | N/A | N/A | N/A |
+| 30k EMA merged | Task6 150 g | coca_cola | 0/50 | 0.0% | N/A | N/A | N/A | N/A |
+| 30k EMA merged | Task6 250 g | coca_cola | 0/50 | 0.0% | N/A | N/A | N/A | N/A |
+
+力指标单位 N，仅统计成功且力数据有效的回合；维他奶三个条件有效样本数分别为
+30、17、9，可乐为 0，因此记为 N/A。正式评测耗时 50.7 分钟，83,497 个环境步、
+力记录行和视频帧完全一致。30 个分组均通过产物校验，Isaac 退出清理警告已记录。
+SwanLab/TensorBoard 核对通过，300 段视频已交付本机，评测 GPU 和端口已释放。
+
+[评测记录](../../Record/experiments/20261201-015318-task6-no_adverb-sft_taccorl-doit_prealloc30k-cola_vitasoy-eval300.md)；
+[视频和逐回合结果](../../results/20261201-015318-task6-taccorl-doit-prealloc-sft30000-eval300/conditions/)；
+[SwanLab](https://swanlab.cn/@Demonmaster/VTLA-RL/runs/te30p1201/chart)。
+
+使用训练原句 `Firmly pick up the Vitasoy/Coca-Cola and put it into the basket.`
+重测同一 30k 模型，保留上述环境、质量、种子和 async 协议：**242/300（80.7%）**，
+提高 **62 个百分点**。维他奶 100/300/600 g 分别成功 48/47/44 次；可乐 150/200/250 g
+分别成功 50/48/5 次，每条件均为 50 回合。可乐 250 g 的 45 次失败全部记录为
+`gripper_slip`，该条件力均值仅来自 5 次成功回合。此次使用完整训练句，同时恢复其
+大小写和句末标点；async 同种子轨迹也不保证逐步一致，因此结果不能单独归因于副词。
+
+Firmly 正式评测耗时 37.1 分钟；300 段视频、300 份力记录已校验并交付本机，
+52,978 个环境步、力记录行和视频帧一致。SwanLab/TensorBoard 的 69 项指标核对通过，
+GPU 和端口已释放；30 个分组的 Isaac 退出清理警告保留在报告中。
+[Firmly 评测记录与力指标](../../Record/experiments/20261201-201415-task6-firmly-sft_taccorl-doit_prealloc30k-cola_vitasoy-eval300.md)；
+[Firmly 视频和逐回合结果](../../results/20261201-201415-task6-firmly-taccorl-prealloc-sft30000-eval300/conditions/)；
+[Firmly SwanLab](https://swanlab.cn/@Demonmaster/VTLA-RL/runs/tf012014/chart)。
 
 ## 启动与恢复
 
