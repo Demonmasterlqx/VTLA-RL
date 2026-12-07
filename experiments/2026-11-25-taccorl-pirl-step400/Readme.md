@@ -64,7 +64,7 @@ stage2 力奖励系数 10，min/max effort 分别为维他奶 2/36 N、可乐 4/
 **使用新版前，必须将 30k 合并 EMA 模型完整下载到宿主机。** 新版模型仓库：
 [Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k](https://huggingface.co/Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k)，
 下载 [step_30000](https://huggingface.co/Demomasterlqx/VTLA-RL-sft-taccorl-task927-firm-30k/tree/effd529a1ed484acadb071421e2b254051c1e684/step_30000)。
-仓库同时保留 10k、20k 合并 EMA；模型和配套 norm 必须一起下载。
+
 
 安装 Hugging Face CLI 后，从 VTLA-RL 仓库根目录执行：
 
