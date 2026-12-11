@@ -10,18 +10,26 @@ IMAGE="ccr.ccs.tencentyun.com/vtla/vtla:$VERSION"
 CONTAINER="tacimg-pirl-force-reduce-$$"
 MODE="${1:---dry-run}"
 die() { echo "ERROR: $*" >&2; exit 1; }
+EXTEND_ARGS=()
+if [[ $# == 2 && "$2" == --extend-to-6200 ]]; then
+  EXTEND_ARGS=(--extend-to-6200)
+elif [[ $# -gt 1 ]]; then
+  die 'Use one mode, optionally followed by --extend-to-6200'
+fi
 case "$MODE" in
   --dry-run)
     echo 'Docker 0.11.2; TacImage no-state; gradient_checkpointing=enabled.'
     echo 'actor/rollout/env: 0-7; 128 envs (64/task); micro48 x world8 = global384.'
     echo 'Stage1 0->200; Stage2 200->2200; SwanLab + TensorBoard; save10/export100.'
+    if [[ ${#EXTEND_ARGS[@]} == 1 ]]; then
+      echo 'Continuation: 2200->6200 (4,000 more rounds); original SwanLab run required.'
+    fi
     echo 'Retention: two full non-hundreds + two full hundreds; older hundreds export-only.'
     echo 'Set HF_REPO_ID to an existing HF model repo; use --check, then --run in tmux.'
     exit 0 ;;
   --check|--run|--maintain) ;;
   *) die 'Use --dry-run, --check, --run or --maintain' ;;
 esac
-[[ $# == 1 ]] || die 'Pass exactly one mode'
 if [[ "$MODE" == --run ]]; then
   [[ -n "${TMUX:-}" ]] || die 'Run inside a named tmux session'
 fi
@@ -85,13 +93,15 @@ docker run --rm --init --name "$CONTAINER" "${GPU_ARGS[@]}" --network host --ipc
     source /root/VTLA-RL/docker/env_setup/rlinf.sh
     export PYTHONPATH="$ROOT/T2-VLA/src:$ROOT/Tabero_X:$PYTHONPATH"
     tools="$ROOT/experiments/2026-12-6-taimg-pirl-force-reduce/tools"
-    if [[ "$1" == --maintain ]]; then
+    mode="$1"
+    shift
+    if [[ "$mode" == --maintain ]]; then
       exec python "$tools/checkpoints.py" once --repo "$HF_REPO_ID"
     fi
-    python "$tools/preflight.py"
-    [[ "$1" != --check ]] || exit 0
-    exec python "$tools/run.py"
-  ' bash "$MODE" 2>&1 | tee -a "$OUT/_launcher/launcher.log"
+    python "$tools/preflight.py" "$@"
+    [[ "$mode" != --check ]] || exit 0
+    exec python "$tools/run.py" "$@"
+  ' bash "$MODE" "${EXTEND_ARGS[@]}" 2>&1 | tee -a "$OUT/_launcher/launcher.log"
 rc=${PIPESTATUS[0]}
 set -e
 printf '%s\n' "$rc" > "$OUT/_launcher/last_exit_code"

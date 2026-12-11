@@ -10,7 +10,17 @@ import subprocess
 import sys
 import time
 
-from common import EXPERIMENT, OUT, ROOT, TOOLS, digest, read_json, require, write_json
+from common import (
+    EXPERIMENT,
+    OUT,
+    ROOT,
+    STAGES,
+    TOOLS,
+    digest,
+    read_json,
+    require,
+    write_json,
+)
 
 SIDECAR = "actor/model_state_dict/trainable_weights.pt"
 KEEP = {
@@ -78,8 +88,9 @@ def audit_checkpoint(path):
         f"Nonfinite weights: {path}",
     )
     if not (path / "train_config.yaml").exists():
+        stage = next(name for name, target in STAGES if step <= target)
         shutil.copy2(
-            OUT / "config" / ("stage1.yaml" if step <= 200 else "stage2.yaml"),
+            OUT / "config" / f"{stage}.yaml",
             path / "train_config.yaml",
         )
     write_json(
@@ -197,7 +208,7 @@ def export_bundle(path):
             str(bundle),
             "--no_save_adapter",
         ]
-        if step not in (200, 2200):
+        if not read_json(path / "checkpoint.json")["metadata"]["is_final"]:
             command.append("--allow_non_final")
         subprocess.run(command, cwd=ROOT / "RLinf", check=True)
     env = dict(os.environ, JAX_PLATFORMS="cpu", PYTHONPATH=str(ROOT / "T2-VLA/src"))

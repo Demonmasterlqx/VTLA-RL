@@ -1,5 +1,6 @@
-"""Run both stages with one logging identity and a supervised artifact worker."""
+"""Run or extend training with one logging identity and a supervised artifact worker."""
 
+import argparse
 from datetime import datetime, timezone
 import math
 import os
@@ -10,7 +11,7 @@ import sys
 import time
 
 from checkpoints import audit_checkpoint, committed
-from common import EXPERIMENT, OUT, ROOT, TOOLS, read_json, require, write_json
+from common import EXPERIMENT, OUT, ROOT, STAGES, TOOLS, read_json, require, write_json
 
 LOSS_METRIC = "train/actor/total_loss"
 
@@ -48,7 +49,7 @@ def logging_progress(target=None):
     return latest
 
 
-def cloud_audit(run_id):
+def cloud_audit(run_id, target):
     import swanlab
     from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
@@ -64,14 +65,14 @@ def cloud_audit(run_id):
         str(OUT / "train/tensorboard"), size_guidance={"scalars": 0}
     ).Reload()
     cloud = {key: {} for key in keys}
-    for start in range(0, 2200, 100):
+    for start in range(0, target, 100):
         result = run.metrics(keys=keys, range_query={"start": start, "end": start + 99})
         for item in result["list"]:
             cloud[item["key"]].update({p["step"]: p["value"] for p in item["metrics"]})
     for key in keys:
         local = {p.step: p.value for p in events.Scalars(key)}
         require(
-            set(local) == set(cloud[key]) == set(range(2200)),
+            set(local) == set(cloud[key]) == set(range(target)),
             f"Missing log steps: {key}",
         )
         require(
@@ -83,22 +84,53 @@ def cloud_audit(run_id):
         )
     write_json(
         OUT / "validation/cloud.json",
-        {"run_id": run_id, "url": run.url, "matched_steps": 2200},
+        {"run_id": run_id, "url": run.url, "matched_steps": target},
     )
     return run.url
+
+
+def resume_state(extend_to_6200):
+    checkpoint_dir = OUT / "train" / EXPERIMENT / "checkpoints"
+    points = committed(checkpoint_dir)
+    latest = max(
+        (s for s, p in points if not (p / "export_only.json").exists()), default=0
+    )
+    terminal = 6200 if extend_to_6200 else 2200
+    require(latest <= terminal, "Run already exceeds the configured terminal step")
+    if extend_to_6200:
+        require(
+            latest >= 2200,
+            "Continuation needs a full checkpoint at step2200 or later; bundles cannot resume",
+        )
+    identity_path = OUT / "_launcher/identity.json"
+    require(
+        not latest or identity_path.is_file(),
+        "Missing original _launcher/identity.json; refusing to create a new SwanLab run",
+    )
+    identity = read_json(identity_path) if identity_path.exists() else None
+    if identity is not None:
+        require(identity.get("run_id"), "Original SwanLab run_id is missing")
+    if latest:
+        audit_checkpoint(checkpoint_dir / f"global_step_{latest}")
+    return identity, latest
 
 
 def main():
     from huggingface_hub import HfApi
 
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extend-to-6200", action="store_true")
+    args = parser.parse_args()
+    stages = STAGES if args.extend_to_6200 else STAGES[:2]
+    terminal = stages[-1][1]
+    identity, latest = resume_state(args.extend_to_6200)
     repo = os.environ["HF_REPO_ID"]
     HfApi(token=os.environ["HF_TOKEN"]).repo_info(repo, repo_type="model")
     # Explicit workspace is needed for the final cloud readback; never infer a different account.
     workspace = os.environ.get("SWANLAB_WORKSPACE")
     require(workspace, "Set SWANLAB_WORKSPACE to the SwanLab user or team workspace")
     identity_path = OUT / "_launcher/identity.json"
-    if identity_path.exists():
-        identity = read_json(identity_path)
+    if identity is not None:
         require(
             identity["repo_id"] == repo and identity["workspace"] == workspace,
             "Run upload/log destination changed",
@@ -112,6 +144,18 @@ def main():
         }
         write_json(identity_path, identity)
     os.environ["SWANLAB_RUN_ID"] = identity["run_id"]
+    if args.extend_to_6200:
+        import swanlab
+
+        remote = swanlab.Api().run(f"{workspace}/VTLA-RL/{identity['run_id']}")
+        require(remote.name == EXPERIMENT, "Original SwanLab experiment differs")
+    # Preserve the old terminal receipts while the extension is in progress.
+    for name, field in (("completed", "step"), ("cloud", "matched_steps")):
+        receipt = OUT / "validation" / f"{name}.json"
+        if receipt.exists():
+            old_target = read_json(receipt)[field]
+            if old_target < terminal:
+                receipt.replace(receipt.with_name(f"{name}-{old_target}.json"))
     record = (
         ROOT
         / "Record/experiments"
@@ -125,19 +169,17 @@ def main():
             f"# {EXPERIMENT}\n\nStarted: {identity['started_at']}\n\n"
             f"Contract: experiments/{EXPERIMENT}/Readme.md\n\n"
             f"Resolved parameters: {OUT}/config/\n\n"
-            f"Launch: bash experiments/{EXPERIMENT}/run_stage12.sh --run (host tmux → Docker 0.11.2)\n\n"
+            f"Launch: bash experiments/{EXPERIMENT}/run_stage12.sh --run"
+            f"{' --extend-to-6200' if args.extend_to_6200 else ''} (host tmux → Docker 0.11.2)\n\n"
             f"SwanLab: https://swanlab.cn/@{workspace}/VTLA-RL/runs/{identity['run_id']}\n\n"
             f"Logs: {OUT}/train/attempts/; {OUT}/train/tensorboard/\n\n"
             f"Checkpoints: {OUT}/train/{EXPERIMENT}/checkpoints/\n\nBundles: {OUT}/bundles/\n"
         )
     checkpoint_dir = OUT / "train" / EXPERIMENT / "checkpoints"
-    points = committed(checkpoint_dir)
-    latest = max(
-        (s for s, p in points if not (p / "export_only.json").exists()), default=0
-    )
-    if latest:
-        audit_checkpoint(checkpoint_dir / f"global_step_{latest}")
-    require(latest <= 2200, "Run already exceeds the configured terminal step")
+    with record.open("a") as stream:
+        stream.write(
+            f"\nTraining target: {latest}→{terminal}; SwanLab run_id={identity['run_id']}.\n"
+        )
     attempts = OUT / "train/attempts"
     attempts.mkdir(parents=True, exist_ok=True)
     with (OUT / "_launcher/maintenance.log").open("a", buffering=1) as maintenance_log:
@@ -148,7 +190,7 @@ def main():
             start_new_session=True,
         )
         try:
-            for stage, target in (("stage1", 200), ("stage2", 2200)):
+            for stage, target in stages:
                 if latest >= target:
                     continue
                 os.environ["SWANLAB_RESUME"] = "must" if latest else "allow"
@@ -217,7 +259,7 @@ def main():
                     time.sleep(15)
                 logging_progress(target)
             # Let the artifact worker finish without interrupting an in-flight export/upload.
-            while not (OUT / "uploads/2200.json").exists():
+            while not (OUT / "uploads" / f"{terminal}.json").exists():
                 require(maintainer.poll() is None, "Final bundle export/upload failed")
                 time.sleep(15)
         finally:
@@ -226,7 +268,8 @@ def main():
         [sys.executable, str(TOOLS / "checkpoints.py"), "once", "--repo", repo],
         check=True,
     )
-    url = cloud_audit(identity["run_id"])
+    logging_progress(terminal)
+    url = cloud_audit(identity["run_id"], terminal)
     finished = datetime.now(timezone.utc)
     duration = (
         finished - datetime.fromisoformat(identity["started_at"])
@@ -234,7 +277,7 @@ def main():
     write_json(
         OUT / "validation/completed.json",
         {
-            "step": 2200,
+            "step": terminal,
             "finished_at": finished.isoformat(),
             "wall_seconds_including_recovery": duration,
             "swanlab": url,
@@ -242,7 +285,7 @@ def main():
     )
     with record.open("a") as stream:
         stream.write(
-            f"\nCompleted: {finished.isoformat()}; elapsed including recovery: {duration:.0f} s.\n"
+            f"\nCompleted step{terminal}: {finished.isoformat()}; elapsed including recovery: {duration:.0f} s.\n"
             f"Final checkpoint/bundle/HF receipts and cloud-log audit: {OUT}/validation/\n"
         )
 

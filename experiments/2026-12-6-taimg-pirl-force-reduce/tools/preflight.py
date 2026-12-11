@@ -19,6 +19,7 @@ from common import (
     NORM_HASH,
     OUT,
     ROOT,
+    STAGES,
     digest,
     read_json,
     require,
@@ -29,7 +30,12 @@ from common import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image-only", action="store_true")
+    parser.add_argument("--extend-to-6200", action="store_true")
     args = parser.parse_args()
+    if args.extend_to_6200 and not args.image_only:
+        from run import resume_state
+
+        resume_state(True)
     version = Path("/opt/vtla/version").read_text().strip()
     require(version == IMAGE_VERSION, f"Expected image {IMAGE_VERSION}, got {version}")
     for name in read_json("/opt/vtla/removed_sources.json"):
@@ -69,7 +75,7 @@ def main():
     config_dir = ROOT / "RLinf/examples/embodiment/config"
     stages = {}
     with initialize_config_dir(version_base="1.1", config_dir=str(config_dir)):
-        for stage, target in (("stage1", 200), ("stage2", 2200)):
+        for stage, target in STAGES if args.extend_to_6200 else STAGES[:2]:
             cfg = compose(config_name=f"{EXPERIMENT}/{stage}")
             OmegaConf.resolve(cfg)
             validate_config(cfg)
@@ -122,7 +128,7 @@ def main():
             require(
                 all(
                     t.init_params.success.normalize_effort_reward.enabled
-                    == (stage == "stage2")
+                    == (stage != "stage1")
                     for t in cfg.env.train.multi_task.tasks
                 ),
                 "Wrong reward stage",
@@ -141,12 +147,13 @@ def main():
             else:
                 snapshot.parent.mkdir(parents=True, exist_ok=True)
                 OmegaConf.save(cfg, snapshot)
+            env_stage = "stage1" if stage == "stage1" else "stage2"
             source_env = (
                 ROOT
                 / "Tabero_X/benchmarks/datasets/realworld/config/gentle_grasp_0.5_griper_pos_random_delta_adaptive_stage_1_3_+-1cm"
-                / stage
+                / env_stage
             )
-            env = OUT / "env" / stage
+            env = OUT / "env" / env_stage
             if not env.exists():
                 shutil.copytree(source_env, env)
             for path in source_env.rglob("*.json"):

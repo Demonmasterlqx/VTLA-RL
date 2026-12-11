@@ -175,7 +175,7 @@ def build(context):
             "bash",
             IMAGE,
             "-lc",
-            f'source /root/VTLA-RL/docker/env_setup/rlinf.sh; export PYTHONPATH="$ROOT/T2-VLA/src:$ROOT/Tabero_X:$PYTHONPATH"; exec python "$ROOT/experiments/{EXPERIMENT}/tools/preflight.py" --image-only',
+            f'source /root/VTLA-RL/docker/env_setup/rlinf.sh; export PYTHONPATH="$ROOT/T2-VLA/src:$ROOT/Tabero_X:$PYTHONPATH"; exec python "$ROOT/experiments/{EXPERIMENT}/tools/preflight.py" --image-only --extend-to-6200',
         ],
         check=True,
     )

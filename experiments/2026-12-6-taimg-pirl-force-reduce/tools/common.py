@@ -19,6 +19,7 @@ NORM_HASH = "07f6f6f0a860bb6297961027cbb409732fdefba0e7e4fa6a92482daf576687b8"
 BASE_IMAGE = "ccr.ccs.tencentyun.com/vtla/vtla:0.11.0"
 IMAGE_VERSION = "0.11.2"
 IMAGE = f"ccr.ccs.tencentyun.com/vtla/vtla:{IMAGE_VERSION}"
+STAGES = (("stage1", 200), ("stage2", 2200), ("stage2_6200", 6200))
 
 
 def read_json(path):

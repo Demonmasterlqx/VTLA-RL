@@ -2,7 +2,7 @@
 
 使用 TacImage、no-state、无副词的 PiRL/PPO，联合训练 Vitasoy 和 Coca-Cola。每任务保留 64 个环境，共 128 个环境；Stage1 训练 200 轮，Stage2 追加 2,000 轮，累计到 `global_step_2200`。这里的 step 指 rollout 轮次，不是优化器更新次数。
 
-两阶段配置、启动与检查点维护脚本已实现。0.11.2 的构建与校验结果以 `results/2026-12-6-taimg-pirl-force-reduce/image/release-validation.json` 为准；未启动训练。静态检查和镜像验证不代表多卡训练、完整恢复或策略效果已经验证。
+原训练已由训练者报告完成 step2200；下文新增累计续训至 step6200 的入口。0.11.2 的构建与校验结果以 `results/2026-12-6-taimg-pirl-force-reduce/image/release-validation.json` 为准；续训尚未启动。静态检查和镜像验证不代表多卡恢复或策略效果已经验证。
 
 ## 基模与 Hugging Face 下载
 
@@ -112,6 +112,29 @@ bash experiments/2026-12-6-taimg-pirl-force-reduce/run_stage12.sh --maintain
 `--run` 每 15 秒检查训练进程、有限 loss、TensorBoard step 和维护进程；监督、阶段完成与云端验收统一使用纯 PPO 的 `train/actor/total_loss`，一小时无新训练指标则停止该次尝试。SwanLab run ID 保存在 `_launcher/identity.json`，跨阶段及恢复复用。最终 step2200 要通过完整点检查、bundle 加载、HF 远端文件及哈希核对、SwanLab/TensorBoard 的 2200 轮日志对照，才写入 `validation/completed.json`。容器退出时释放本次运行的 worker；不操作其他容器。
 
 启动时自动建立 `Record/experiments/` 报告，记录参数文件、命令、每次尝试日志、SwanLab 链接和完成总时长。
+
+## 从 step2200 续训到 step6200
+
+新增 [stage2_6200.yaml](../../RLinf/examples/embodiment/config/2026-12-6-taimg-pirl-force-reduce/stage2_6200.yaml)，继承原 Stage2，仅将累计 `max_steps/max_epochs` 改为 **6200**，默认从 `global_step_2200` 恢复，日志从 step2200 继续，即追加 **4000 轮**。8 卡共置、每任务 64 环境、global batch 384、基模、优化器和学习率、力奖励 `[0,1] × 10`、gradient checkpointing **enabled** 均沿用原配置。
+
+在原训练机器、原工作区运行，保留同名 `results/2026-12-6-taimg-pirl-force-reduce/` 目录。所需内容为完整的 `global_step_2200`（模型、优化器、调度器、RNG、多任务状态）、`_launcher/identity.json`、`config/`、`env/`、历史 `train/tensorboard/` 和上传回执。只有 HF 导出的 bundle 或精简后的整百点不能完整续训；换机器时须迁移这些运行产物和基模，容器内路径保持一致。
+
+沿用原 `HF_REPO_ID` 和 `SWANLAB_WORKSPACE`，不修改或删除 `_launcher/identity.json`。脚本读取其中原 `run_id`，检查原云端实验存在，并设置 `SWANLAB_RESUME=must`；project、实验名、日志目录均保持不变，不会因为续训生成新 ID。原训练进程结束后再启动，避免两个进程同时写同一实验。
+
+先更新脚本、配置并重新构建本地 `0.11.2`；镜像仍按版本号判断，旧版同名镜像不包含续训入口。在工作区根目录执行：
+
+```bash
+python3 experiments/2026-12-6-taimg-pirl-force-reduce/tools/prepare_image.py --build
+bash experiments/2026-12-6-taimg-pirl-force-reduce/run_stage12.sh --dry-run --extend-to-6200
+bash experiments/2026-12-6-taimg-pirl-force-reduce/run_stage12.sh --check --extend-to-6200
+tmux new-session -A -s tacimg-pirl-force-reduce
+# 在该 tmux 会话内执行：
+bash experiments/2026-12-6-taimg-pirl-force-reduce/run_stage12.sh --run --extend-to-6200
+```
+
+首次从完整 step2200 恢复；续训中断后仍用同一命令，从最新完整点继续。缺少原身份文件、没有 step2200 或更晚的完整点、上传仓库或 SwanLab workspace 改变时拒绝启动。预检单独保存 `config/stage2_6200.yaml`，保留原 `stage1.yaml`、`stage2.yaml`；新增 checkpoint 记录续训配置，旧 checkpoint 的配置与导出记录不改写。不加 `--extend-to-6200` 的原入口仍以 2200 为终点。
+
+继续每 10 轮保存、每 100 轮导出并上传 bundle，保留最近两个非整百完整点和最近两个整百完整点；更早整百点按原规则精简。step2200 不永久保留完整状态。终验等待 step6200 完整点及其 bundle 上传回执，对照同一 SwanLab run 和 TensorBoard 的 step0–6199。原 `completed.json`、`cloud.json` 在续训启动时分别归档为 `completed-2200.json`、`cloud-2200.json`（若存在），新 `completed.json` 仅在 step6200 终验通过后生成；Record 继续追加到原报告。
 
 | 产物 | `results/2026-12-6-taimg-pirl-force-reduce/` 下的路径 |
 |---|---|
