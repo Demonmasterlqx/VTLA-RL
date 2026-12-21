@@ -1,5 +1,11 @@
 #!/bin/bash
+set -euo pipefail
+
 source .env
+
+export PATH="/usr/bin:/bin:$PATH"
+export NO_PROXY="${NO_PROXY:+${NO_PROXY},}lfs.github.com,github-cloud.s3.amazonaws.com"
+export no_proxy="$NO_PROXY"
 
 git push
 git -C RLinf push
