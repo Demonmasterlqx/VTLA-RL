@@ -193,24 +193,41 @@ Baseline 与 Stage 1 的 `gentle_grasp.json` 保持一致：Task 6 使用 `xy_1c
 
 ## 9. 配置启动方式
 
-在容器内从 RLinf 目录执行：
+所有启动、续训、镜像内训练和阶段切换都通过 `run_stage12.sh` 完成，不再直接调用 `train_embodied_agent.py`。先在工作区根目录准备模型和镜像：
 
 ```bash
-cd /path/to/VTLA-RL/RLinf
 export ROOT=/path/to/VTLA-RL
-python examples/embodiment/train_embodied_agent.py \
-  --config-name 2026-12-29-tacimg-vitasoy-cola-tube-pirl/stage1
+cd "$ROOT"
+
+# 只从 .env 读取 HF_TOKEN，不把 token 写入命令或仓库
+source <(sed -n -E '/^[[:space:]]*(export[[:space:]]+)?HF_TOKEN=/p' "$ROOT/.env")
+: "${HF_TOKEN:?请在 $ROOT/.env 中设置 HF_TOKEN}"
+HF_TOKEN="$HF_TOKEN" hf download \
+  Demomasterlqx/VTLA-RL-sft-lora-task927-firm-mixed-tacimg-nostate-force005-60k \
+  --include 'step_60000/*' \
+  --local-dir "$ROOT/models/task927-firm-mixed-tacimg-sft-force005-60k"
+
+# 拉取已构建并发布的实验镜像；也可以改用下面的 --build 本地重建
+docker pull ccr.ccs.tencentyun.com/vtla/vtla:0.12.1
+docker image inspect ccr.ccs.tencentyun.com/vtla/vtla:0.12.1 \
+  --format '{{index .Config.Labels "org.vtla.version"}}'
 ```
 
-Stage 2 使用同一个 `ROOT` 和日志目录，并从下面的 checkpoint 恢复：
+执行预检查并启动两阶段续训：
 
 ```bash
-python examples/embodiment/train_embodied_agent.py \
-  --config-name 2026-12-29-tacimg-vitasoy-cola-tube-pirl/stage2
+bash experiments/2026-12-29-tacimg-vitasoy-cola-tube-pirl/run_stage12.sh --check
+
+tmux new-session -A -s 2026-12-29-tacimg-vitasoy-cola-tube-pirl
+# 在该 tmux 会话内执行：
+bash experiments/2026-12-29-tacimg-vitasoy-cola-tube-pirl/run_stage12.sh --run
 ```
 
-Stage 2 的恢复路径由 YAML 固定为：
+如需从当前源码重建并推送镜像，使用同一个脚本：
 
-`${ROOT}/results/2026-12-29-tacimg-vitasoy-cola-tube-pirl/train/2026-12-29-tacimg-vitasoy-cola-tube-pirl/checkpoints/global_step_200`
+```bash
+bash experiments/2026-12-29-tacimg-vitasoy-cola-tube-pirl/run_stage12.sh --build
+bash experiments/2026-12-29-tacimg-vitasoy-cola-tube-pirl/run_stage12.sh --push
+```
 
-实际自动续训时，`run_stage12.sh` 会用最新审计通过的 checkpoint 覆盖 `runner.resume_dir`，因此中断恢复可以从 `global_step_100`、`global_step_200` 或之后的最近完整保存点继续；Stage 2 的有效力奖励仍是 `normalize_effort_reward.enabled=true`。RLinf 明确禁止旧式 `force_bonus.enabled=true` 与归一化分支同时启用，所以 YAML 中旧式字段保留完整参数但设为 `false`，不会产生两个叠加的力奖励。
+`--run` 会自动执行 Stage 1 `0 -> 200`，完成后从最近审计通过的完整 checkpoint 续训 Stage 2 `200 -> 400`；中断后重复同一命令即可继续。脚本会自动准备 public Hugging Face 仓库、只上传已完成导出的 adapter，并保留所有完整整百 step 保存点及最近两个完整保存点。实际恢复路径由脚本根据审计结果覆盖 `runner.resume_dir`，不需要手动填写 Stage 2 的 checkpoint 路径。
